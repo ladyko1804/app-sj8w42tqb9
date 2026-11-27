@@ -171,9 +171,11 @@ function fmtAnswer(txt){
 /* ---------- данные: вопросы ---------- */
 var BLOCKS={}, Q=[], CARD_GROUPS=[], FIELDS={};
 var RULES="", LEARN_INTRO="", CHECK_INTRO="", UI={script:[],lines:{}};
+var MY_CARD={}; /* цифры владельца: подставляются в пустые поля карточки */
 function setData(d){
   BLOCKS=d.BLOCKS||{}; Q=d.Q||[]; CARD_GROUPS=d.CARD_GROUPS||[];
   RULES=d.RULES||""; LEARN_INTRO=d.LEARN_INTRO||""; CHECK_INTRO=d.CHECK_INTRO||""; UI=d.UI||{script:[],lines:{}};
+  MY_CARD=d.MY_CARD||{};
   FIELDS={};
   CARD_GROUPS.forEach(function(g){ g.items.forEach(function(it){ FIELDS[it.k]=it; }); });
 }
@@ -183,7 +185,7 @@ function fmtVal(k,v){
   var it=FIELDS[k];
   var n=parseFloat(String(v).replace(",","."));
   if(isNaN(n)) return String(v);
-  if(it&&it.pct) return (Math.round(n*10)/10).toLocaleString("ru-RU")+"%";
+  if(it&&it.pct) return (Math.round(n*100)/100).toLocaleString("ru-RU")+"%";
   return (Math.round(n*100)/100).toLocaleString("ru-RU");
 }
 function num(k,store_){
@@ -191,11 +193,26 @@ function num(k,store_){
   return isNaN(v)?null:v;
 }
 
+/* карточка: сохранённые значения + мои цифры в полях, которые ещё пустые */
+function getCard(){
+  var saved=store.get("card",null)||{};
+  if(saved.__cleared) return saved;
+  var out={}, changed=false, k;
+  for(k in saved) out[k]=saved[k];
+  for(k in MY_CARD){
+    if(out[k]===undefined||out[k]===null||out[k]===""){ out[k]=MY_CARD[k]; changed=true; }
+  }
+  var p=parseFloat(String(out.payout==null?"":out.payout).replace(",","."));
+  if(!isNaN(p)&&p>0&&p<=3){ out.payout=Math.round(p*1000)/10; changed=true; }
+  if(changed) store.set("card",out);
+  return out;
+}
+
 /* ---------- экраны ---------- */
 var state={tab:"learn", filter:"all", open:{}, check:null};
 
 function renderLearn(){
-  var st=store.get("card",{});
+  var st=getCard();
   var html="";
   html+='<div class="muted" style="margin:2px 2px 10px">'+esc(LEARN_INTRO)+"</div>";
   html+='<div class="chips">';
@@ -264,7 +281,7 @@ function renderCheck(){
   html+='<div class="card"><div class="muted">Вопрос '+(c.i+1)+" из "+c.list.length+' · '+esc(BLOCKS[q.b].short)+'</div>';
   html+='<div class="progress"><i style="width:'+(c.i/c.list.length*100)+'%"></i></div>';
   html+='<div style="font-size:16px;font-weight:600;margin:6px 0 2px">'+esc(q.t)+"</div>";
-  if(q.personal){ var line=cardLineFor(q.id,store.get("card",{})); if(line) html+='<div class="muted" style="margin-top:6px">Свои цифры: '+esc(line)+"</div>"; }
+  if(q.personal){ var line=cardLineFor(q.id,getCard()); if(line) html+='<div class="muted" style="margin-top:6px">Свои цифры: '+esc(line)+"</div>"; }
   if(!c.revealed){
     html+='<button class="btn full ghost" id="reveal">Показать эталон</button>';
   }else{
@@ -299,7 +316,7 @@ function renderCheckResult(){
 
 /* ---------- карточка ---------- */
 function renderCard(){
-  var st=store.get("card",{});
+  var st=getCard();
   var html="";
   html+='<div class="card"><h2>Моя карточка</h2>'+
     '<div class="muted">Данные хранятся только в этом телефоне и никуда не отправляются. Заполни один раз — вопросы в разделе «Учить» и «Проверка» сразу подставят твои цифры.</div>'+
@@ -424,13 +441,13 @@ function importCard(cells){
     if(scale) n=Math.round(n*scale*10)/10;
     return n;
   }
-  var st=store.get("card",{});
+  var st=getCard();
   function set(k,ref,scale){ var v=g(ref,scale); if(v!==undefined) st[k]=v; }
   if(cells["H2"]) st.fio=String(cells["H2"]).trim();
   if(cells["H3"]) st.sv=String(cells["H3"]).trim();
   set("stazh","F6"); set("ir","K6");
   set("viz","C10",100); set("inv","D10",100); set("osa","E10",100); set("sho","F10",100);
-  set("quality","D13",100); set("payout","F13");
+  set("quality","D13",100); set("payout","F13",100);
   set("frod","F17"); set("fte","F20"); set("inv_month","F23");
   set("tt_total","K9");
   set("tim_mk","I12"); set("mk_total","I11"); set("mk_plat","I13"); set("mk_gold","I14"); set("mk_silver","I15");
@@ -452,7 +469,7 @@ function render(){
   else if(state.tab==="card") html=renderCard();
   else html=renderRules();
   app.innerHTML=html;
-  var st=store.get("card",{});
+  var st=getCard();
   document.getElementById("subtitle").textContent = st.fio? st.fio : "вопросы проверки и личная карточка";
   Array.prototype.forEach.call(document.querySelectorAll("nav button"),function(b){
     b.classList.toggle("on", b.getAttribute("data-tab")===state.tab);
@@ -484,7 +501,7 @@ document.addEventListener("click",function(e){
     c.i++; c.revealed=false; store.set("checkstate",c); render(); window.scrollTo(0,0); return;
   }
   if(t.id==="resetcard"){
-    if(confirm("Очистить карточку на этом телефоне?")){ store.set("card",{}); toast("Карточка очищена"); render(); }
+    if(confirm("Очистить карточку на этом телефоне? Мои цифры тоже будут стёрты.")){ store.set("card",{__cleared:1}); toast("Карточка очищена"); render(); }
     return;
   }
   if(t.id==="copyscript"){
@@ -497,11 +514,11 @@ document.addEventListener("click",function(e){
 document.addEventListener("input",function(e){
   var t=e.target;
   if(t.hasAttribute&&t.hasAttribute("data-k")){
-    var st=store.get("card",{}); st[t.getAttribute("data-k")]=t.value; store.set("card",st);
+    var st=getCard(); st[t.getAttribute("data-k")]=t.value; store.set("card",st);
     var sc=document.getElementById("script"); if(sc) sc.textContent=buildScript(st);
   }
   if(t.id==="fio"||t.id==="sv"){
-    var s2=store.get("card",{}); s2[t.id]=t.value; store.set("card",s2);
+    var s2=getCard(); s2[t.id]=t.value; store.set("card",s2);
     var sc2=document.getElementById("script"); if(sc2) sc2.textContent=buildScript(s2);
     if(t.id==="fio") document.getElementById("subtitle").textContent=t.value||"вопросы проверки и личная карточка";
   }
